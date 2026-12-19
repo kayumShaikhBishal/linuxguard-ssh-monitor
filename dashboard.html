@@ -1,0 +1,87 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Linuxguard Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{--bg:#0b1020;--card:#141b34;--line:#26305a;--txt:#eef2ff;--mut:#8f9bc0;--g:#22e58b;--c:#22d3ee;--p:#ff4d8d;--a:#ffb020;--v:#a78bfa}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 85% 0%,rgba(139,92,246,.25),transparent 40%),radial-gradient(circle at 0% 100%,rgba(34,229,139,.15),transparent 40%),var(--bg);color:var(--txt);font-family:system-ui,sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px 24px;border-bottom:1px solid var(--line)}
+header h1{margin:0;font-size:22px}header small{color:var(--mut)}
+#banner{padding:8px 18px;border-radius:999px;font-weight:700;letter-spacing:2px;font-size:14px;border:2px solid var(--g);color:var(--g);background:rgba(34,229,139,.1)}
+#banner.elevated{border-color:var(--a);color:var(--a);background:rgba(255,176,32,.1)}
+#banner.attack{border-color:var(--p);color:var(--p);background:rgba(255,77,141,.12);animation:pulse 1s infinite}
+@keyframes pulse{50%{box-shadow:0 0 22px var(--p)}}
+main{max-width:1200px;margin:auto;padding:20px 24px 40px}
+.grid{display:grid;gap:16px}
+.cards{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.two{grid-template-columns:2fr 1fr;margin-top:16px}
+.two2{grid-template-columns:1.4fr 1fr;margin-top:16px}
+@media(max-width:800px){.two,.two2{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.card h2{margin:0 0 12px;font-size:15px;color:var(--mut);letter-spacing:1px;text-transform:uppercase}
+.stat{border-top:4px solid var(--k)}
+.stat .v{font-size:40px;font-weight:700;margin-top:4px}
+#term{background:#060913;border-radius:12px;padding:14px;height:250px;overflow:auto;font-family:monospace;font-size:13px;line-height:1.6}
+#term div{white-space:pre-wrap}
+.k-attack{color:var(--p)}.k-block{color:var(--a)}.k-unblock{color:var(--g)}.k-info{color:var(--c)}
+.bar{height:12px;border-radius:6px;background:#0b1020;overflow:hidden;margin:6px 0 14px}
+.bar i{display:block;height:100%;width:0;transition:width .6s;background:linear-gradient(90deg,var(--g),var(--c))}
+.row{display:flex;justify-content:space-between;font-size:14px;color:var(--mut)}
+.row b{color:var(--txt)}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}th{color:var(--mut)}
+</style></head><body>
+<header><div><h1>Linuxguard</h1><small>live security dashboard - refreshes every 5 seconds</small></div><div id="banner">SECURE</div><a href="/logout" style="color:#8f9bc0;font-size:13px">Log out</a></header>
+<main>
+<div class="grid cards">
+<div class="card stat" style="--k:var(--p)"><h2>Total attacks</h2><div class="v" id="total" style="color:var(--p)">0</div></div>
+<div class="card stat" style="--k:var(--a)"><h2>Unique attacker IPs</h2><div class="v" id="unique" style="color:var(--a)">0</div></div>
+<div class="card stat" style="--k:var(--c)"><h2>Blocked now</h2><div class="v" id="blocked" style="color:var(--c)">0</div></div>
+<div class="card stat" style="--k:var(--v)"><h2>Countries</h2><div class="v" id="ncountries" style="color:var(--v)">0</div></div>
+</div>
+<div class="grid two"><div class="card"><h2>Attacks per hour</h2><div style="height:260px"><canvas id="chart"></canvas></div></div>
+<div class="card"><h2>Attacks by country</h2><div style="height:260px"><canvas id="donut"></canvas></div></div></div>
+<div class="grid two2"><div class="card"><h2>Live event terminal</h2><div id="term"></div></div>
+<div class="card"><h2>System health (from /proc)</h2>
+<div class="row"><span>CPU</span><b id="cpu">0%</b></div><div class="bar"><i id="cpubar"></i></div>
+<div class="row"><span>Memory</span><b id="mem">0%</b></div><div class="bar"><i id="membar"></i></div>
+<div class="row" style="margin-bottom:10px"><span>System uptime</span><b id="up">0</b></div>
+<div class="scroll"><table><thead><tr><th>Process</th><th>PID</th><th>RAM</th></tr></thead><tbody id="procs"></tbody></table></div></div></div>
+<div class="grid two2"><div class="card"><h2>Latest attacks</h2><div class="scroll"><table><thead><tr><th>IP</th><th>Country</th><th>Tries</th><th>Time</th></tr></thead><tbody id="latest"></tbody></table></div></div>
+<div class="card"><h2>Blocked IPs</h2><div class="scroll"><table><thead><tr><th>IP</th><th>Unblocks at</th></tr></thead><tbody id="blockedlist"></tbody></table></div></div></div>
+</main>
+<script>
+Chart.defaults.color="#8f9bc0";Chart.defaults.borderColor="#26305a";
+var chart=null,donut=null;
+var COLORS=["#22e58b","#22d3ee","#a78bfa","#ff4d8d","#ffb020","#8f9bc0"];
+function fill(id,rows,keys){var t=document.getElementById(id);t.replaceChildren();rows.forEach(function(r){var tr=document.createElement("tr");keys.forEach(function(k){var td=document.createElement("td");td.textContent=r[k];tr.appendChild(td);});t.appendChild(tr);});}
+function fmt(s){var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+"d ":"")+h+"h "+m+"m";}
+async function refresh(){
+ var res=await fetch("/api/stats");var d=await res.json();
+ document.getElementById("total").textContent=d.total;
+ document.getElementById("unique").textContent=d.unique_ips;
+ document.getElementById("blocked").textContent=d.blocked_count;
+ document.getElementById("ncountries").textContent=d.countries.length;
+ var b=document.getElementById("banner");b.textContent=d.level;
+ b.className=d.level==="UNDER ATTACK"?"attack":(d.level==="ELEVATED"?"elevated":"");
+ fill("latest",d.latest,["ip","country","tries","detected_at"]);
+ fill("blockedlist",d.blocked,["ip","expires_at"]);
+ var term=document.getElementById("term");term.replaceChildren();
+ if(d.events.length===0){var w=document.createElement("div");w.className="k-info";w.textContent="waiting for events...";term.appendChild(w);}
+ d.events.forEach(function(e){var div=document.createElement("div");div.className="k-"+e.kind;div.textContent=e.time+"  "+e.message;term.appendChild(div);});
+ term.scrollTop=term.scrollHeight;
+ var s=d.system;
+ document.getElementById("cpu").textContent=s.cpu+"%";document.getElementById("cpubar").style.width=s.cpu+"%";
+ document.getElementById("mem").textContent=s.memory.percent+"% ("+s.memory.used_mb+" / "+s.memory.total_mb+" MB)";
+ document.getElementById("membar").style.width=s.memory.percent+"%";
+ document.getElementById("up").textContent=fmt(s.uptime);
+ var pr=s.processes.map(function(p){return {name:p.name,pid:p.pid,ram:p.mem_mb+" MB"};});
+ fill("procs",pr,["name","pid","ram"]);
+ var labels=d.per_hour.map(function(r){return r.hour.slice(5);}),values=d.per_hour.map(function(r){return r.n;});
+ if(chart===null){chart=new Chart(document.getElementById("chart"),{type:"line",data:{labels:labels,datasets:[{label:"Attacks",data:values,borderColor:"#ff4d8d",backgroundColor:"rgba(255,77,141,.2)",fill:true,tension:.35}]},options:{maintainAspectRatio:false,scales:{y:{beginAtZero:true,ticks:{precision:0}}}}});}
+ else{chart.data.labels=labels;chart.data.datasets[0].data=values;chart.update();}
+ var cl=d.countries.map(function(r){return r.country;}),cv=d.countries.map(function(r){return r.n;});
+ if(donut===null){donut=new Chart(document.getElementById("donut"),{type:"doughnut",data:{labels:cl,datasets:[{data:cv,backgroundColor:COLORS,borderWidth:0}]},options:{maintainAspectRatio:false,plugins:{legend:{position:"right",labels:{color:"#c7d0ea"}}}}});}
+ else{donut.data.labels=cl;donut.data.datasets[0].data=cv;donut.update();}
+}
+refresh();setInterval(refresh,5000);
+</script></body></html>
